@@ -21,6 +21,8 @@
 #include <QJSEngine>
 #include <QMetaEnum>
 #include <QObject>
+#include <atomic>
+#include <cstdint>
 #include <memory>
 
 Q_DECLARE_LOGGING_CATEGORY(INPUTACTIONS_SCRIPTING)
@@ -85,7 +87,7 @@ public:
                 }
             }
         )");
-        call(func, {instanceMetaObject, staticMetaObject, m_engine.toScriptValue(staticMethodNames)});
+        call(func, {instanceMetaObject, staticMetaObject, m_engine.toScriptValue(staticMethodNames)}, this);
         return instanceMetaObject;
     }
 
@@ -137,15 +139,22 @@ public:
     /**
      * Same as QJSValue::call but with error logging.
      */
-    static QJSValue call(const QJSValue &function, const QJSValueList &args = {});
+    static QJSValue call(const QJSValue &function, const QJSValueList &args = {}, ScriptingEngine *engine = nullptr);
 
     static QString errorToString(const QJSValue &error);
     static void logError(const QJSValue &error);
 
-private slots:
-    void onWatchdogRestartTimerTick();
-
 private:
+    class ExecutionGuard
+    {
+    public:
+        explicit ExecutionGuard(ScriptingEngine &engine);
+        ~ExecutionGuard();
+
+    private:
+        ScriptingEngine &m_engine;
+    };
+
     void initialize();
     void initializeWatchdog();
 
@@ -161,9 +170,12 @@ private:
 
     QThread *m_watchdogTimerThread{};
     QTimer *m_watchdogTimer{};
-    QTimer m_watchdogRestartTimer;
+    uint32_t m_executionDepth{};
+    std::atomic<int64_t> m_executionStartMs{0};
+    std::atomic<bool> m_watchdogTriggered{false};
 
     inline static std::set<ScriptingEngine *> s_engines;
+    friend class TestScriptingEngine;
 };
 
 inline std::unique_ptr<ScriptingEngine> g_scriptingEngine;

@@ -39,7 +39,7 @@ void MainModule::initialize(QJSValue &self)
             emittableSignalMetaObject.emit = function(...args) { return this.jsEmit([...args]); }
         }
     )");
-    ScriptingEngine::call(initFunc, {emittableSignal});
+    ScriptingEngine::call(initFunc, {emittableSignal}, &engine());
 
     self.setProperty("EmittableSignal", emittableSignal);
     self.setProperty("Point", engine().qtEngine().newQMetaObject(&PointF::staticMetaObject));

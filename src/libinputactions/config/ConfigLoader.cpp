@@ -214,7 +214,8 @@ QFuture<std::shared_ptr<ConfigData>> ConfigLoader::createConfig(const QString &r
 
                             const auto defaultFuncResult = ScriptingEngine::call(defaultFunc,
                                                                                  {g_scriptingEngine->qtEngine()
-                                                                                      .newQObject(new ModuleScript(packageDir.absolutePath()))});
+                                                                                      .newQObject(new ModuleScript(packageDir.absolutePath()))},
+                                                                                 g_scriptingEngine.get());
                             if (defaultFuncResult.isError()) {
                                 throw UncaughtScriptErrorConfigException(packageNode, defaultFuncResult);
                             }

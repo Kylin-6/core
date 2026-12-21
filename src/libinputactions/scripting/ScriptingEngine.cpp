@@ -24,6 +24,8 @@
 #include "modules/main/MainModule.h"
 #include "modules/os/OSModule.h"
 #include "promises/FulfillablePromise.h"
+#include <QPointer>
+#include <chrono>
 #include <libinputactions/InputActionsMain.h>
 #include <libinputactions/config/ConfigLoader.h>
 #include <libinputactions/globals.h>
@@ -37,7 +39,28 @@ namespace InputActions
 {
 
 static const std::chrono::milliseconds WATCHDOG_TIMER_TIMEOUT{2000};
-static const std::chrono::milliseconds WATCHDOG_TIMER_RESET_INTERVAL{1000};
+static const std::chrono::milliseconds WATCHDOG_TIMER_CHECK_INTERVAL{500};
+
+static int64_t currentSteadyMs()
+{
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    return ms > 0 ? ms : 1;
+}
+
+ScriptingEngine::ExecutionGuard::ExecutionGuard(ScriptingEngine &engine)
+    : m_engine(engine)
+{
+    if (m_engine.m_executionDepth++ == 0) {
+        m_engine.m_executionStartMs.store(currentSteadyMs(), std::memory_order_release);
+    }
+}
+
+ScriptingEngine::ExecutionGuard::~ExecutionGuard()
+{
+    if (--m_engine.m_executionDepth == 0) {
+        m_engine.m_executionStartMs.store(0, std::memory_order_release);
+    }
+}
 
 ScriptingEngine::ScriptingEngine(std::shared_ptr<InputBackend> inputBackend, std::shared_ptr<VariableRegistry> variableRegistry)
     : m_inputBackend(std::move(inputBackend))
@@ -131,7 +154,7 @@ void ScriptingEngine::initialize()
             Promise.resolve = _Promise.resolve;
         }
     )");
-    call(initFunc, {m_engine.newQObject(this)});
+    call(initFunc, {m_engine.newQObject(this)}, this);
 }
 
 void ScriptingEngine::initializeWatchdog()
@@ -139,11 +162,31 @@ void ScriptingEngine::initializeWatchdog()
     m_watchdogTimerThread = new QThread;
     m_watchdogTimer = new QTimer;
 
-    m_watchdogTimer->setInterval(WATCHDOG_TIMER_TIMEOUT);
+    m_watchdogTimer->setInterval(WATCHDOG_TIMER_CHECK_INTERVAL);
     m_watchdogTimer->moveToThread(m_watchdogTimerThread);
-    connect(m_watchdogTimer, &QTimer::timeout, [this]() {
+    connect(m_watchdogTimerThread, &QThread::started, m_watchdogTimer, qOverload<>(&QTimer::start));
+    connect(m_watchdogTimer, &QTimer::timeout, m_watchdogTimer, [this]() {
+        const auto startMs = m_executionStartMs.load(std::memory_order_acquire);
+        if (startMs == 0 || currentSteadyMs() - startMs < WATCHDOG_TIMER_TIMEOUT.count()) {
+            return;
+        }
+        if (m_watchdogTriggered.exchange(true, std::memory_order_acq_rel)) {
+            return;
+        }
+
+        // Re-check after claiming the trigger so a call that just finished isn't interrupted.
+        if (m_executionStartMs.load(std::memory_order_acquire) != startMs) {
+            m_watchdogTriggered.store(false, std::memory_order_release);
+            return;
+        }
+
+        m_watchdogTimer->stop();
         m_engine.setInterrupted(true);
-        QThreadHelpers::runOnThread(QThreadHelpers::mainThread(), []() {
+        QPointer<ScriptingEngine> self(this);
+        QThreadHelpers::runOnThread(QThreadHelpers::mainThread(), [self]() {
+            if (!self || self.data() != g_scriptingEngine.get()) {
+                return;
+            }
             g_notificationManager
                 ->sendNotification("Infinite loop detected",
                                    "A script has likely entered an infinite loop and frozen the main thread. InputActions has been suspended.");
@@ -153,11 +196,6 @@ void ScriptingEngine::initializeWatchdog()
         });
     });
     m_watchdogTimerThread->start();
-
-    connect(&m_watchdogRestartTimer, &QTimer::timeout, this, &ScriptingEngine::onWatchdogRestartTimerTick);
-    m_watchdogRestartTimer.setInterval(WATCHDOG_TIMER_RESET_INTERVAL);
-    m_watchdogRestartTimer.start();
-    onWatchdogRestartTimerTick();
 }
 
 QJSValue ScriptingEngine::require(const QString &module)
@@ -166,6 +204,7 @@ QJSValue ScriptingEngine::require(const QString &module)
         return m_builtinModules[module];
     }
 
+    const ExecutionGuard guard(*this);
     return m_engine.importModule(module);
 }
 
@@ -206,6 +245,7 @@ bool ScriptingEngine::validateFunction(const QString &argName, const QJSValue &v
 
 QJSValue ScriptingEngine::evaluate(const QString &script)
 {
+    const ExecutionGuard guard(*this);
     const auto result = m_engine.evaluate(script);
     if (result.isError()) {
         logError(result);
@@ -224,6 +264,7 @@ QJSValue ScriptingEngine::evaluateOnce(const QString &script)
 
 QJSValue ScriptingEngine::importModule(const QString &fileName)
 {
+    const ExecutionGuard guard(*this);
     const auto result = m_engine.importModule(fileName);
     if (result.isError()) {
         logError(result);
@@ -232,8 +273,13 @@ QJSValue ScriptingEngine::importModule(const QString &fileName)
     return result;
 }
 
-QJSValue ScriptingEngine::call(const QJSValue &function, const QJSValueList &args)
+QJSValue ScriptingEngine::call(const QJSValue &function, const QJSValueList &args, ScriptingEngine *engine)
 {
+    if (!engine) {
+        engine = g_scriptingEngine.get();
+    }
+
+    const std::optional<ExecutionGuard> guard = engine ? std::optional<ExecutionGuard>(std::in_place, *engine) : std::nullopt;
     const auto result = function.call(args);
     if (result.isError()) {
         logError(result);
@@ -272,6 +318,7 @@ FulfillablePromise ScriptingEngine::newPromise()
         }
     )");
     const auto holder = m_engine.newObject();
+    const ExecutionGuard guard(*this);
     const auto promise = factory.call({holder});
     return {promise, holder.property("fulfill"), holder.property("reject"), *this};
 }
@@ -279,7 +326,7 @@ FulfillablePromise ScriptingEngine::newPromise()
 std::shared_ptr<Promise> ScriptingEngine::newPromise(const QJSValue &promise)
 {
     const auto isPromiseFunc = evaluateOnce("x => x?.then != undefined");
-    if (!call(isPromiseFunc, {promise}).toBool()) {
+    if (!call(isPromiseFunc, {promise}, this).toBool()) {
         return {};
     }
 
@@ -296,11 +343,6 @@ ScriptingEngine *ScriptingEngine::engineForObject(const QObject *object)
 
     qCCritical(INPUTACTIONS_SCRIPTING).noquote().nospace() << "Failed to get engine for object " << object;
     return {};
-}
-
-void ScriptingEngine::onWatchdogRestartTimerTick()
-{
-    QMetaObject::invokeMethod(m_watchdogTimer, "start", Qt::QueuedConnection);
 }
 
 }

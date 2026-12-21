@@ -62,6 +62,7 @@ libinputactions_add_test(TestQStringListNodeParser SOURCES config/parsers/qt/Tes
 libinputactions_add_test(TestRange SOURCES TestRange.cpp)
 libinputactions_add_test(TestRangeNodeParser SOURCES config/parsers/TestRangeNodeParser.cpp)
 libinputactions_add_test(TestReplaceTextActionNodeParser SOURCES config/parsers/actions/TestReplaceTextActionNodeParser.cpp)
+libinputactions_add_test(TestScriptingEngine SOURCES scripting/TestScriptingEngine.cpp)
 libinputactions_add_test(TestSeparatedStringNodeParser SOURCES config/parsers/TestSeparatedStringNodeParser.cpp)
 libinputactions_add_test(TestSetNodeParser SOURCES config/parsers/containers/TestSetNodeParser.cpp)
 libinputactions_add_test(TestStrokeTriggerCoreNodeParser SOURCES config/parsers/triggers/TestStrokeTriggerCoreNodeParser.cpp)

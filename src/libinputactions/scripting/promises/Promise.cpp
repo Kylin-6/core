@@ -36,7 +36,7 @@ Promise::Promise(QJSValue promise, ScriptingEngine &engine)
             promise.__then(self.onFulfilled, self.onRejected);
         }
     )");
-    ScriptingEngine::call(initFunc, {m_jsPromise, self});
+    ScriptingEngine::call(initFunc, {m_jsPromise, self}, &engine);
 }
 
 QFuture<QJSValue> Promise::future()

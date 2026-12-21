@@ -35,7 +35,7 @@ void FulfillablePromise::fulfill() const
         QThreadHelpers::mainThread(),
         [this]() {
             if (m_fulfillFunc.isCallable()) {
-                ScriptingEngine::call(m_fulfillFunc);
+                ScriptingEngine::call(m_fulfillFunc, {}, &m_engine);
             }
         },
         true);
@@ -57,7 +57,7 @@ void FulfillablePromise::reject(const QJSValue &error) const
         QThreadHelpers::mainThread(),
         [this, error = std::move(error)]() {
             if (m_rejectFunc.isCallable()) {
-                ScriptingEngine::call(m_rejectFunc, {error});
+                ScriptingEngine::call(m_rejectFunc, {error}, &m_engine);
             }
         },
         true);

@@ -46,7 +46,7 @@ public:
             QThreadHelpers::mainThread(),
             [this, value = std::move(value)]() {
                 if (m_fulfillFunc.isCallable()) {
-                    ScriptingEngine::call(m_fulfillFunc, {m_engine.qtEngine().toScriptValue(value)});
+                    ScriptingEngine::call(m_fulfillFunc, {m_engine.qtEngine().toScriptValue(value)}, &m_engine);
                 }
             },
             true);

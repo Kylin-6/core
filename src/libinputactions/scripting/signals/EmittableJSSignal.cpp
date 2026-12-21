@@ -42,9 +42,10 @@ JSSignal *EmittableJSSignal::toNonEmittableSignal()
 
 void EmittableJSSignal::emit(const QJSValueList &args)
 {
+    auto *engine = getEngine();
     const auto handlers = *m_handlers;
     for (const auto &handler : handlers) {
-        ScriptingEngine::call(handler, args);
+        ScriptingEngine::call(handler, args, engine);
     }
 }
 
@@ -55,9 +56,10 @@ QFuture<void> EmittableJSSignal::emitAsync(const QJSValueList &args, bool failOn
 
     std::vector<std::shared_ptr<Promise>> promises;
 
+    auto *engine = getEngine();
     const auto handlers = *m_handlers;
     for (const auto &handler : handlers) {
-        const auto result = ScriptingEngine::call(handler, args);
+        const auto result = ScriptingEngine::call(handler, args, engine);
         if (result.isError()) {
             if (failOnError) {
                 qtPromise->setException(std::make_exception_ptr(PromiseException(result)));

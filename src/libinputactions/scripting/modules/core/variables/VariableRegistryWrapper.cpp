@@ -86,7 +86,7 @@ VariableWrapper *VariableRegistryWrapper::registerComputedVariable(const QString
     }
 
     const auto getterWrapper = [this, name, type, getter = std::move(getter)](QVariant &value) {
-        const auto returnedValue = ScriptingEngine::call(getter);
+        const auto returnedValue = ScriptingEngine::call(getter, {}, &m_engine);
         const auto variant = jsValueToVariant(returnedValue, type);
 
         if (!variant) {
